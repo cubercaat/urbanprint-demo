@@ -280,6 +280,8 @@ const route = (method, pattern, handler, opts) => {
 
 const publicSettings = () => { const s = D.getSettings(); return s; };
 route('GET', '/api/health', () => ({ ok: true }));
+/* VAQTINCHALIK diagnostika: mijoz IP si qaysi sarlavhada kelishini aniqlash uchun (keyin o'chiriladi) */
+route('GET', '/api/_ip', (req) => ({ remote: req.socket.remoteAddress || null, family: req.socket.remoteFamily || null, h: Object.fromEntries(Object.entries(req.headers).filter(([k]) => /forward|real-ip|client|cf-|remote|via|host|x-/i.test(k))) }));
 route('GET', '/api/catalog', () => ({
   settings: publicSettings(),
   categories: D.listCategories(),
