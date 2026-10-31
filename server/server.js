@@ -280,8 +280,6 @@ const route = (method, pattern, handler, opts) => {
 
 const publicSettings = () => { const s = D.getSettings(); return s; };
 route('GET', '/api/health', () => ({ ok: true }));
-/* VAQTINCHALIK diagnostika: mijoz IP si qaysi sarlavhada kelishini aniqlash uchun (keyin o'chiriladi) */
-route('GET', '/api/_ip', (req) => ({ remote: req.socket.remoteAddress || null, family: req.socket.remoteFamily || null, h: Object.fromEntries(Object.entries(req.headers).filter(([k]) => /forward|real-ip|client|cf-|remote|via|host|x-/i.test(k))) }));
 route('GET', '/api/catalog', () => ({
   settings: publicSettings(),
   categories: D.listCategories(),
@@ -580,9 +578,13 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  req.ip = (process.env.TRUST_PROXY ? fwd : '') || req.socket.remoteAddress || '';
-  req.secure = !!(req.socket.encrypted || (process.env.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https'));
+  /* Proksi ortida (TRUST_PROXY): haqiqiy IP — proksi X-Forwarded-For ning OXIRIGA qo'shgan qiymat; birinchi qiymatni mijozning o'zi soxtalashtirishi mumkin.
+     Tekshirilgan: ahost (Passenger) "soxta, haqiqiy" ko'rinishida beradi. Zaxira: X-Real-IP. */
+  const trust = !!process.env.TRUST_PROXY;
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).pop() || String(req.headers['x-real-ip'] || '').trim();
+  req.ip = ((trust ? fwd : '') || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim();
+  req.secure = !!(req.socket.encrypted || (trust && proto === 'https'));
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Notoʻgʻri manzil' }); }
   let p;
