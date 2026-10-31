@@ -43,7 +43,7 @@
       Store.mode === 'demo' ? h('div', { class: 'demo-note', html: `Demo rejim. Login: <b>admin</b>, parol: <b>${Store.DEMO_PASSWORD}</b>. Oʻzgarishlar faqat shu brauzerda saqlanadi va doʻkon sahifasida darhol koʻrinadi.` }) : null,
       h('div', { class: 'field' }, h('label', { for: 'lg', text: 'Login' }), lg),
       h('div', { class: 'field' }, h('label', { for: 'pw', text: 'Parol' }), pw), err, btn,
-      h('small', { class: 'help', text: 'Egasi “admin” login bilan kiradi. Xodimlarga login va parolni egasi “Xodimlar” boʻlimida beradi.' }));
+      h('small', { class: 'help', text: 'Xodimlarga login va parolni egasi “Xodimlar” boʻlimida beradi. Egasi oʻz login va parolini “Sozlamalar” dan almashtiradi.' }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); err.textContent = ''; btn.disabled = true;
       try { await A.login(pw.value, lg.value); await boot(); } catch (ex) { err.textContent = ex.message; btn.disabled = false; pw.select(); }
@@ -75,7 +75,7 @@
         k === 'reviews' && pendRev ? h('span', { class: 'cnt', text: pendRev }) : null,
         k === 'requests' && newReq ? h('span', { class: 'cnt', text: newReq }) : null)),
       h('div', { class: 'side-foot' },
-        data.me ? h('div', { class: 'who' }, h('span', { class: 'who-ava', text: (data.me.name || '?').slice(0, 1) }), h('div', {}, h('b', { text: data.me.name }), h('small', { text: data.me.role === 'owner' ? '@admin · barcha huquqlar' : `${ROLES[data.me.role] || data.me.role}${data.me.login ? ' · @' + data.me.login : ''}` }))) : null,
+        data.me ? h('div', { class: 'who' }, h('span', { class: 'who-ava', text: (data.me.name || '?').slice(0, 1) }), h('div', {}, h('b', { text: data.me.name }), h('small', { text: data.me.role === 'owner' ? `@${data.me.login || 'admin'} · barcha huquqlar` : `${ROLES[data.me.role] || data.me.role}${data.me.login ? ' · @' + data.me.login : ''}` }))) : null,
         h('span', { class: 'mode-pill' + (Store.mode === 'demo' ? ' demo' : '') }, h('i'), Store.mode === 'demo' ? 'Demo rejim (brauzerda)' : 'Server ulangan'),
         h('div', { style: { display: 'flex', gap: '8px' } },
           h('a', { class: 'btn btn-ghost btn-sm', style: { flex: 1 }, href: './', target: '_blank', text: 'Saytni ochish' }),
@@ -151,7 +151,7 @@
 
   /* ---------- Buyurtmalar ---------- */
   let orderFilter = 'all', oq = '';
-  const PAY = { cash: 'Qabul qilganda', payme: 'Payme', click: 'Click' };
+  const PAY = { cash: 'Admin bilan kelishiladi', payme: 'Payme', click: 'Click' };
   function viewOrders() {
     topActions.append(h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'CSV yuklab olish', onclick: async () => {
       const csv = await run(() => A.ordersCsv());
@@ -277,7 +277,7 @@
     topActions.append(h('button', { class: 'btn btn-sm', type: 'button', text: '+ Xodim qoʻshish', onclick: () => editStaff(null) }));
     content.append(h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Rollar' })),
       h('div', { class: 'roles' },
-        h('div', {}, h('b', { text: 'Egasi' }), h('small', { text: 'Hamma narsa: sozlamalar, xodimlar, jurnal. “admin” login bilan kiradi.' })),
+        h('div', {}, h('b', { text: 'Egasi' }), h('small', { text: 'Hamma narsa: sozlamalar, xodimlar, jurnal, oʻz login va parolini almashtirish.' })),
         h('div', {}, h('b', { text: 'Menejer' }), h('small', { text: 'Buyurtma, soʻrov, sharh, mahsulot, turkum, video, promokod. Sozlamalar va xodimlarga kira olmaydi.' })),
         h('div', {}, h('b', { text: 'Operator' }), h('small', { text: 'Faqat buyurtmalar, soʻrovlar, sharhlar va mijozlar. Mahsulot va narxlarni oʻzgartira olmaydi.' })))));
     const list = data.staff || [];
@@ -616,8 +616,38 @@
     if (Store.mode === 'demo') content.append(h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Demo maʼlumotlar' })),
       h('p', { class: 'muted', text: 'Barcha oʻzgarishlarni oʻchirib, boshlangʻich mahsulotlar va videolarni qaytarish.' }),
       h('div', { class: 'row-end' }, h('button', { class: 'btn btn-danger btn-sm', type: 'button', text: 'Demo maʼlumotni tiklash', onclick: async () => { if (await confirmBox('Barcha demo oʻzgarishlar oʻchiriladi. Davom etasizmi?', 'Tiklash')) { await A.reset(); toast('Tiklandi'); refresh(); } } }))));
-    else content.append(h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Toʻlov va Telegram' })),
-      h('p', { class: 'muted', text: 'Payme, Click va Telegram kalitlari xavfsizlik uchun server muhit oʻzgaruvchilarida saqlanadi (README’da batafsil). Holatini Bosh sahifada koʻrasiz.' })));
+    else {
+      content.append(h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Toʻlov va Telegram' })),
+        h('p', { class: 'muted', text: 'Hozircha toʻlov admin bilan kelishib amalga oshiriladi: mijoz buyurtma beradi, admin u bilan bogʻlanadi. Payme, Click va Telegram kalitlari serverda berilsa, ular ham yoqiladi (README’da batafsil).' })));
+      if (data.me && data.me.role === 'owner') content.append(accountBox());
+    }
+  }
+  /* Egasi o'z login va parolini almashtiradi */
+  function accountBox() {
+    const cur = h('input', { class: 'input', id: 'ac-c', type: 'password', autocomplete: 'current-password' });
+    const login = h('input', { class: 'input', id: 'ac-l', value: data.me.login || 'admin', maxlength: 30, autocapitalize: 'none', autocomplete: 'username', spellcheck: 'false' });
+    const pw = h('input', { class: 'input', id: 'ac-p', type: 'password', autocomplete: 'new-password', placeholder: 'Oʻzgartirmaslik uchun boʻsh qoldiring' });
+    const pw2 = h('input', { class: 'input', id: 'ac-p2', type: 'password', autocomplete: 'new-password' });
+    const err = h('p', { class: 'form-error', role: 'alert' });
+    const btn = h('button', { class: 'btn', type: 'submit', text: 'Saqlash' });
+    const form = h('form', { class: 'stack', novalidate: true },
+      h('div', { class: 'form-grid' },
+        h('div', { class: 'field full' }, h('label', { for: 'ac-c', text: 'Joriy parol' }), cur, h('span', { class: 'help', text: 'Tasdiqlash uchun. 3 marta xato kiritilsa, 10 daqiqaga bloklanasiz.' })),
+        h('div', { class: 'field' }, h('label', { for: 'ac-l', text: 'Yangi login' }), login),
+        h('div', { class: 'field' }, h('label', { for: 'ac-p', text: 'Yangi parol (kamida 8 belgi)' }), pw),
+        h('div', { class: 'field' }, h('label', { for: 'ac-p2', text: 'Yangi parolni takrorlang' }), pw2)),
+      err, h('div', { class: 'row-end' }, btn));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); err.textContent = '';
+      if (!cur.value) { err.textContent = 'Joriy parolni kiriting'; return; }
+      if (pw.value && pw.value !== pw2.value) { err.textContent = 'Yangi parollar bir xil emas'; return; }
+      btn.disabled = true;
+      try {
+        const r = await A.saveAccount({ current: cur.value, login: login.value.trim(), password: pw.value });
+        toast(`Saqlandi. Yangi login: ${r.login}`); cur.value = pw.value = pw2.value = ''; refresh();
+      } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
+    });
+    return h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Egasi hisobi (login va parol)' })), form);
   }
 
   /* ---------- Promokodlar ---------- */

@@ -23,7 +23,11 @@ Boshqa loyihalardan olingan va yangi qoʻshilgan imkoniyatlar:
 - **Ilova (PWA):** telefonga oʻrnatiladi, internet uzilsa ham saqlangan sahifa ochiladi
 - `scripts/e2e.mjs` — serverning 27 ta tekshiruvi (`node scripts/e2e.mjs http://localhost:3000`, server `ADMIN_PASSWORD=testParol123` bilan ishlab turishi kerak)
 
-**Admin panelga kirish (demo):** login `admin`, parol `admin`. Serverda: login `admin`, parol `ADMIN_PASSWORD`.
+**Admin panelga kirish (demo):** login `admin`, parol `admin`. Serverda: birinchi login `admin`, parol — `BIRINCHI-PAROL.txt` (yoki `ADMIN_PASSWORD`). Soʻng **Sozlamalar → Egasi hisobi** orqali login va parol almashtiriladi.
+
+**Kirishdan himoya:** bir IP dan 3 ta xato → 10 daqiqa blok; yana 3 ta xato → 1 soat, keyin 1 kun, 1 hafta, 1 oy (1 oyda qoladi). Muvaffaqiyatli kirishda hisoblagich tozalanadi, holat bazada saqlanadi. Soatiga 20 dan ortiq xato boʻlsa, hamma uchun 15 daqiqalik tanaffus (IP soxtalashtirishdan himoya).
+
+**Toʻlov:** Payme/Click kalitlari berilmasa, savatda faqat “Admin bilan kelishiladi” chiqadi — admin mijoz bilan bogʻlanib toʻlovni kelishadi.
 
 ## Doʻkon sahifasi
 
@@ -69,7 +73,8 @@ Sayt oʻzi aniqlaydi: `api/health` javob bersa server rejimida ishlaydi.
 Node.js 22.5 yoki yangisi kerak. Qoʻshimcha paket oʻrnatilmaydi (SQLite Node.js ichida).
 
 ```bash
-ADMIN_PASSWORD="kuchliParol123" node server/server.js
+node server/server.js
+# Birinchi parol: server/data/BIRINCHI-PAROL.txt (yoki ADMIN_PASSWORD berilsa, shu)
 # http://localhost:3000        — doʻkon
 # http://localhost:3000/admin  — admin panel
 ```
@@ -80,8 +85,8 @@ Render.com: repozitoriyni ulang → *New → Blueprint* → `render.yaml`. Doimi
 
 | Muhit oʻzgaruvchisi | Vazifasi |
 |---|---|
-| `ADMIN_PASSWORD` | Admin paroli, kamida 8 belgi (majburiy) |
-| `SESSION_SECRET` | Kirish cookie kaliti. Bermasangiz, har qayta ishga tushganda qayta kirasiz |
+| `ADMIN_PASSWORD` | Ixtiyoriy: faqat birinchi kirish paroli (kamida 8 belgi). Berilmasa tasodifiy parol yaratilib `DATA_DIR/BIRINCHI-PAROL.txt` ga yoziladi. Keyin login/parol admin paneldan oʻzgartiriladi. Esdan chiqsa: `ADMIN_RESET=1` + `ADMIN_PASSWORD` bilan qayta ishga tushiring |
+| `SESSION_SECRET` | Ixtiyoriy. Bermasangiz, kalit bir marta yaratilib `DATA_DIR/session.key` ga saqlanadi |
 | `PORT`, `DATA_DIR` | Port (3000) va baza/fayllar papkasi (`server/data`) |
 | `PUBLIC_URL` | Sayt manzili, masalan `https://urbanprint.uz` — toʻlovdan keyin qaytish uchun |
 | `PAYME_MERCHANT_ID`, `PAYME_KEY`, `PAYME_TEST=1` | Payme |

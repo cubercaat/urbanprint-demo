@@ -1,7 +1,7 @@
 'use strict';
 /* 3D UrbanPrint server: do'kon API, admin panel API, Payme/Click, promokod, rasm yuklash, Telegram xabarnoma.
    Tashqi paket kerak emas (Node.js 22.5+).
-   Ishga tushirish:  ADMIN_PASSWORD="kuchliParol123" node server/server.js  */
+   Ishga tushirish:  node server/server.js   (ADMIN_PASSWORD ixtiyoriy: faqat birinchi kirish paroli)  */
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
@@ -13,15 +13,23 @@ const shared = require('../assets/js/shared.js');
 const { ROOT, DATA_DIR } = D;
 const UPLOADS = path.join(DATA_DIR, 'uploads');
 const PORT = Number(process.env.PORT) || 3000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
-const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const ADMIN_PASSWORD_ENV = process.env.ADMIN_PASSWORD || '';
 const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TG_CHAT = process.env.TELEGRAM_CHAT_ID || '';
+// Hosting (Passenger) serverni require() orqali yuklaydi, shuning uchun ishga tushirish sharti kengaytirilgan
+const AUTOSTART = require.main === module || typeof PhusionPassenger !== 'undefined' || !!process.env.PASSENGER_APP_ENV;
 
-if (require.main === module && (!ADMIN_PASSWORD || ADMIN_PASSWORD.length < 8)) {
-  console.error('ADMIN_PASSWORD muhit oʻzgaruvchisini kamida 8 belgi bilan bering.\nMasalan: ADMIN_PASSWORD="kuchliParol123" node server/server.js');
-  process.exit(1);
+/* Sessiya kaliti: SESSION_SECRET berilmasa, bir marta yaratilib DATA_DIR/session.key ga saqlanadi
+   (server qayta ishga tushganda adminlar qayta kirib chiqmaydi) */
+function loadSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  const file = path.join(DATA_DIR, 'session.key');
+  try { const s = fs.readFileSync(file, 'utf8').trim(); if (s.length >= 32) return s; } catch { /* hali yoʻq */ }
+  const s = crypto.randomBytes(48).toString('hex');
+  fs.writeFileSync(file, s, { mode: 0o600 });
+  return s;
 }
+const SECRET = loadSecret();
 
 /* ---------- Yordamchilar ---------- */
 const { clean, normPhone, money, priceOrder, ORDER_STATUS, REQUEST_STATUS, BADGES } = shared;
@@ -85,7 +93,7 @@ async function notify(text) {
     await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TG_CHAT, text, disable_web_page_preview: true }) });
   } catch (e) { console.error('Telegram xabar yuborilmadi:', e.message); }
 }
-const orderText = (o, head) => `${head} ${o.code}\n${o.name}, +${o.phone}\n${o.delivery === 'pickup' ? 'Olib ketadi' : o.address}${o.location ? `\nhttps://maps.google.com/?q=${o.location.lat},${o.location.lng}` : ''}\n\n${o.items.map((i) => `• ${i.title}${i.color ? ` (${i.color})` : ''} × ${i.qty}`).join('\n')}\n\n${o.discount ? `Chegirma: −${money(o.discount)} (${o.promo})\n` : ''}${o.fee ? `Yetkazish: ${money(o.fee)}\n` : ''}Jami: ${money(o.total)} · ${({ cash: 'naqd/karta', payme: 'Payme', click: 'Click' })[o.payment]}${o.note ? `\nIzoh: ${o.note}` : ''}`;
+const orderText = (o, head) => `${head} ${o.code}\n${o.name}, +${o.phone}\n${o.delivery === 'pickup' ? 'Olib ketadi' : o.address}${o.location ? `\nhttps://maps.google.com/?q=${o.location.lat},${o.location.lng}` : ''}\n\n${o.items.map((i) => `• ${i.title}${i.color ? ` (${i.color})` : ''} × ${i.qty}`).join('\n')}\n\n${o.discount ? `Chegirma: −${money(o.discount)} (${o.promo})\n` : ''}${o.fee ? `Yetkazish: ${money(o.fee)}\n` : ''}Jami: ${money(o.total)} · ${({ cash: 'admin bilan kelishilgan', payme: 'Payme', click: 'Click' })[o.payment]}${o.note ? `\nIzoh: ${o.note}` : ''}`;
 pay.setOnPaid((o) => notify(orderText(o, '✅ Toʻlandi:')));
 
 /* ---------- Admin sessiyasi: imzolangan cookie ----------
@@ -103,10 +111,69 @@ function parseToken(t) {
 }
 function hashPassword(pw, salt) { salt = salt || crypto.randomBytes(16).toString('hex'); return { salt, hash: crypto.scryptSync(String(pw), salt, 32).toString('hex') }; }
 function checkPassword(pw, u) { const h = Buffer.from(hashPassword(pw, u.salt).hash, 'hex'), g = Buffer.from(u.hash || '', 'hex'); return h.length === g.length && crypto.timingSafeEqual(h, g); }
-const OWNER = { id: 'owner', name: 'Egasi', role: 'owner', login: 'admin' };
+
+/* ---------- Egasi hisobi ----------
+   Login va parol bazada (kv: owner), admin panelning “Sozlamalar → Egasi hisobi” bo'limidan o'zgartiriladi.
+   Birinchi ishga tushishda: ADMIN_PASSWORD berilgan bo'lsa shu, bo'lmasa tasodifiy parol yaratilib DATA_DIR/BIRINCHI-PAROL.txt ga yoziladi
+   (parol o'zgartirilgach fayl o'chiriladi). Parol esdan chiqsa: ADMIN_RESET=1 va ADMIN_PASSWORD bilan qayta ishga tushiring. */
+const INITIAL_FILE = path.join(DATA_DIR, 'BIRINCHI-PAROL.txt');
+function ensureOwner() {
+  let o = D.getKv('owner', null);
+  const envOk = ADMIN_PASSWORD_ENV.length >= 8;
+  if (o && o.hash && !(process.env.ADMIN_RESET === '1' && envOk)) return o;
+  let pw = ADMIN_PASSWORD_ENV, generated = false;
+  if (!envOk) { pw = crypto.randomBytes(9).toString('base64url'); generated = true; }
+  o = Object.assign({ login: 'admin', ver: ((o && o.ver) || 0) + 1, initial: generated }, hashPassword(pw));
+  D.setKv('owner', o);
+  if (generated) {
+    try { fs.writeFileSync(INITIAL_FILE, `Admin panel: /admin\nLogin: ${o.login}\nParol: ${pw}\n\nBirinchi kirgach, Sozlamalar -> Egasi hisobi orqali loginni va parolni almashtiring. Bu fayl shundan keyin oʻchadi.\n`, { mode: 0o600 }); } catch (e) { console.error('Birinchi parol fayli yozilmadi:', e.message); }
+    console.log(`Birinchi admin paroli ${INITIAL_FILE} faylida`);
+  }
+  if (process.env.ADMIN_RESET === '1') D.setKv('lockouts', {});
+  return o;
+}
+let OWNER_REC = ensureOwner();
+const ownerUser = () => ({ id: 'owner', name: 'Egasi', role: 'owner', login: OWNER_REC.login });
+
+/* ---------- Kirishga urinishlarni cheklash ----------
+   Bir IP dan 3 ta xato → 10 daqiqa blok; yana 3 ta xato → 1 soat; keyin 1 kun, 1 hafta, 1 oy (1 oyda qoladi).
+   Muvaffaqiyatli kirishda hisoblagich tozalanadi. Holat bazada saqlanadi — server qayta ishga tushsa ham saqlanib qoladi.
+   Qo'shimcha himoya: barcha IP lardan soatiga 20 tadan ortiq xato bo'lsa, hamma uchun 15 daqiqa tanaffus
+   (IP manzilni soxtalashtirib, ko'p urinish qilishning oldini oladi). */
+const LOCK_STEPS = [10 * 60e3, 60 * 60e3, 24 * 3600e3, 7 * 24 * 3600e3, 30 * 24 * 3600e3];
+const MAX_FAILS = 3, GLOBAL_MAX = 20, GLOBAL_WINDOW = 3600e3, GLOBAL_PAUSE = 15 * 60e3;
+const humanSpan = (ms) => { const m = Math.max(1, Math.ceil(ms / 60e3)); if (m < 60) return `${m} daqiqa`; const hr = Math.ceil(m / 60); if (hr < 24) return `${hr} soat`; return `${Math.ceil(hr / 24)} kun`; };
+const guard = {
+  load() { const s = D.getKv('lockouts', {}); return s && typeof s === 'object' ? s : {}; },
+  check(ip) {
+    const st = this.load(), now = Date.now(), s = st[ip];
+    if (s && s.until > now) fail(429, `Koʻp marta xato kiritildi. ${humanSpan(s.until - now)}dan keyin urinib koʻring`);
+    const g = st.__g;
+    if (g && g.until > now) fail(429, `Xavfsizlik uchun kirish vaqtincha toʻxtatildi. ${humanSpan(g.until - now)}dan keyin urinib koʻring`);
+  },
+  fail(ip) {
+    const st = this.load(), now = Date.now();
+    const s = st[ip] || (st[ip] = { fails: 0, level: 0, until: 0, last: 0 });
+    s.fails += 1; s.last = now;
+    const g = st.__g || (st.__g = { times: [], until: 0 });
+    g.times = g.times.filter((t) => now - t < GLOBAL_WINDOW); g.times.push(now);
+    if (g.times.length >= GLOBAL_MAX) { g.until = now + GLOBAL_PAUSE; g.times = []; }
+    let msg;
+    if (s.fails >= MAX_FAILS) {
+      const ms = LOCK_STEPS[Math.min(s.level, LOCK_STEPS.length - 1)];
+      s.until = now + ms; s.level += 1; s.fails = 0;
+      msg = `Koʻp marta xato kiritildi. ${humanSpan(ms)} davomida bloklandingiz`;
+    } else msg = `Login yoki parol notoʻgʻri. Qolgan urinish: ${MAX_FAILS - s.fails}`;
+    for (const k of Object.keys(st)) { if (k !== '__g' && st[k].until < now && now - st[k].last > 90 * 864e5) delete st[k]; }
+    try { D.setKv('lockouts', st); } catch (e) { console.error('Bloklash holati saqlanmadi:', e.message); }
+    return msg;
+  },
+  ok(ip) { const st = this.load(); if (st[ip]) { delete st[ip]; try { D.setKv('lockouts', st); } catch { /* muhim emas */ } } },
+};
+
 function currentUser(req) {
   const t = parseToken(cookies(req)[COOKIE]); if (!t) return null;
-  if (t.uid === 'owner') return OWNER;
+  if (t.uid === 'owner') return t.ver === (OWNER_REC.ver || 0) ? ownerUser() : null;
   const m = /^s(\d+)$/.exec(t.uid); if (!m) return null;
   const u = D.getStaff(Number(m[1]));
   if (!u || u.active === false || (u.ver || 0) !== t.ver) return null;
@@ -126,7 +193,6 @@ function limiter(max, windowMs, m) {
     a.push(now); hits.set(req.ip, a); if (hits.size > 5000) hits.clear();
   };
 }
-const loginLimit = limiter(10, 15 * 60e3, 'Juda koʻp urinish. 15 daqiqadan keyin qayta urinib koʻring');
 const formLimit = limiter(8, 60e3, 'Biroz kuting va qayta yuboring');
 const trackLimit = limiter(20, 60e3, 'Biroz kuting va qayta urinib koʻring');
 
@@ -322,24 +388,56 @@ route('POST', '/api/click/prepare', async (req) => pay.clickPrepare(await readJs
 route('POST', '/api/click/complete', async (req) => pay.clickComplete(await readJson(req)), { raw: true });
 
 /* Admin */
+const sessionCookie = (req, token) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${7 * 86400}${req.secure ? '; Secure' : ''}`;
+const DUMMY_USER = { salt: '00'.repeat(16), hash: '' };
 route('POST', '/api/admin/login', async (req, prm, res) => {
-  loginLimit(req);
+  guard.check(req.ip);
   const b = await readJson(req);
-  const login = clean(b.login || 'admin', 40).toLowerCase(), pw = String(b.password || '');
+  const login = clean(b.login || OWNER_REC.login, 40).toLowerCase(), pw = String(b.password || '');
   let token, user;
-  if (login === 'admin') {
-    if (!ADMIN_PASSWORD || !crypto.timingSafeEqual(Buffer.from(sign(pw)), Buffer.from(sign(ADMIN_PASSWORD)))) fail(401, 'Login yoki parol notoʻgʻri');
-    token = makeToken('owner', 0); user = OWNER;
+  if (login === OWNER_REC.login) {
+    if (!checkPassword(pw, OWNER_REC)) fail(401, guard.fail(req.ip));
+    token = makeToken('owner', OWNER_REC.ver || 0); user = ownerUser();
   } else {
     const u = D.findStaffByLogin(login);
-    if (!u || u.active === false || !checkPassword(pw, u)) fail(401, 'Login yoki parol notoʻgʻri');
+    const good = u ? checkPassword(pw, u) : (checkPassword(pw, DUMMY_USER), false);
+    if (!u || u.active === false || !good) fail(401, guard.fail(req.ip));
     u.lastLogin = Date.now(); D.saveStaff(u);
     token = makeToken('s' + u.id, u.ver || 0); user = { id: u.id, name: u.name, role: u.role };
   }
+  guard.ok(req.ip);
   req.user = user; req.auditNote = 'Kirdi';
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${7 * 86400}${req.secure ? '; Secure' : ''}`);
+  res.setHeader('Set-Cookie', sessionCookie(req, token));
   return { ok: true };
 }, { audit: 'Kirish' });
+/* Egasi o'z login va parolini o'zgartiradi (joriy parol talab qilinadi; xato bo'lsa ham bloklash hisoblanadi) */
+route('POST', '/api/admin/account', async (req, prm, res) => {
+  if (req.user.role !== 'owner') fail(403, 'Bu boʻlim faqat egasi uchun');
+  guard.check(req.ip);
+  const b = await readJson(req);
+  if (!checkPassword(String(b.current || ''), OWNER_REC)) fail(401, guard.fail(req.ip).replace('Login yoki parol', 'Joriy parol'));
+  guard.ok(req.ip);
+  const next = Object.assign({}, OWNER_REC);
+  const newLogin = clean(b.login || '', 30).toLowerCase();
+  if (newLogin && newLogin !== OWNER_REC.login) {
+    if (!/^[a-z0-9._-]{3,30}$/.test(newLogin)) fail(400, 'Login 3–30 ta lotin harf, raqam yoki . _ - boʻlsin');
+    if (D.findStaffByLogin(newLogin)) fail(400, 'Bunday login xodimda bor');
+    next.login = newLogin;
+  }
+  const newPw = String(b.password || '');
+  if (newPw) {
+    if (newPw.length < 8) fail(400, 'Yangi parol kamida 8 belgi boʻlsin');
+    if (newPw === String(b.current || '')) fail(400, 'Yangi parol joriy paroldan farq qilsin');
+    Object.assign(next, hashPassword(newPw));
+  }
+  if (next.login === OWNER_REC.login && !newPw) fail(400, 'Hech narsa oʻzgartirilmadi');
+  next.ver = (OWNER_REC.ver || 0) + 1; next.initial = false;
+  D.setKv('owner', next); OWNER_REC = next;
+  try { fs.unlinkSync(INITIAL_FILE); } catch { /* fayl yoʻq */ }
+  req.user = ownerUser(); req.auditNote = `login: ${next.login}${newPw ? ', parol yangilandi' : ''}`;
+  res.setHeader('Set-Cookie', sessionCookie(req, makeToken('owner', next.ver)));
+  return { ok: true, login: next.login };
+}, { admin: true, audit: 'Egasi login/paroli oʻzgardi' });
 route('POST', '/api/admin/logout', (req, prm, res) => { res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`); return { ok: true }; });
 route('GET', '/api/admin/me', (req) => ({ ok: true, ...req.user, perms: shared.PERMS[req.user.role] }), { admin: true });
 route('GET', '/api/admin/data', (req) => {
@@ -445,7 +543,7 @@ function sanitizeStaff(b, prev) {
     if (String(b.password).length < 8) fail(400, 'Parol kamida 8 belgi boʻlsin');
     Object.assign(u, hashPassword(b.password)); u.ver = (u.ver || 0) + 1;
   }
-  if (!/^[a-z0-9._-]{3,30}$/.test(u.login || '') || u.login === 'admin') fail(400, 'Login 3–30 ta lotin harf yoki raqam boʻlsin (“admin” emas)');
+  if (!/^[a-z0-9._-]{3,30}$/.test(u.login || '') || u.login === OWNER_REC.login) fail(400, `Login 3–30 ta lotin harf yoki raqam boʻlsin (“${OWNER_REC.login}” emas — u egasiniki)`);
   if (!u.name || u.name.length < 2) fail(400, 'Ismni yozing');
   if (!u.hash) fail(400, 'Parol kiriting');
   const other = D.findStaffByLogin(u.login); if (other && other.id !== u.id) fail(400, 'Bunday login bor');
@@ -532,5 +630,5 @@ const server = http.createServer(async (req, res) => {
   return send(res, 404, { error: 'Topilmadi' });
 });
 
-if (require.main === module) server.listen(PORT, () => console.log(`3D UrbanPrint ishlayapti: http://localhost:${PORT}   Admin panel: http://localhost:${PORT}/admin`));
+if (AUTOSTART) server.listen(PORT, () => console.log(`3D UrbanPrint ishlayapti: http://localhost:${PORT}   Admin panel: http://localhost:${PORT}/admin`));
 module.exports = { server };

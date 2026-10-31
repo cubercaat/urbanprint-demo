@@ -289,6 +289,7 @@ window.Store = (function () {
       setRequest: (id, patch) => http('PATCH', 'api/admin/requests/' + id, patch),
       deleteRequest: (id) => http('DELETE', 'api/admin/requests/' + id),
       saveSettings: (s) => http('PUT', 'api/admin/settings', s),
+      saveAccount: (x) => http('POST', 'api/admin/account', x),
       upload(file) { const fd = new FormData(); fd.append('file', file); return http('POST', 'api/admin/upload', fd); },
       async ordersCsv() { const r = await fetch('api/admin/orders.csv', { credentials: 'same-origin' }); if (!r.ok) throw new Error('Yuklab boʻlmadi'); return (await r.text()).replace(/^﻿/, ''); },
     },

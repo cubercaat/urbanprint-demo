@@ -87,7 +87,7 @@
     const head = ['Raqam', 'Sana', 'Holat', 'Ism', 'Telefon', 'Yetkazish', 'Manzil', 'Mahsulotlar', 'Mahsulotlar summasi', 'Chegirma', 'Promokod', 'Yetkazish narxi', 'Jami', 'Toʻlov', 'Izoh'];
     const rows = orders.map((o) => [o.code, new Date(o.created).toISOString().replace('T', ' ').slice(0, 16), (ORDER_STATUS[o.status] || [o.status])[0], o.name, '+' + o.phone,
       o.delivery === 'pickup' ? 'Olib ketish' : 'Kuryer', o.address, o.items.map((i) => `${i.title}${i.color ? ' (' + i.color + ')' : ''} x${i.qty}`).join('; '),
-      o.subtotal, o.discount || 0, o.promo || '', o.fee || 0, o.total, ({ cash: 'Naqd/karta', payme: 'Payme', click: 'Click' })[o.payment] || '', o.note || '']);
+      o.subtotal, o.discount || 0, o.promo || '', o.fee || 0, o.total, ({ cash: 'Admin bilan kelishilgan', payme: 'Payme', click: 'Click' })[o.payment] || '', o.note || '']);
     return [head].concat(rows).map((r) => r.map(q).join(';')).join('\r\n');
   }
 

@@ -48,6 +48,10 @@ function tx(fn) {
 function getSettings() { const r = db.prepare("SELECT value FROM kv WHERE key = 'settings'").get(); return r ? JSON.parse(r.value) : {}; }
 function setSettings(s) { db.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(s)); return s; }
 
+/* ---------- Umumiy kv (egasi hisobi, bloklash holati) ---------- */
+function getKv(key, fallback) { const r = db.prepare('SELECT value FROM kv WHERE key = ?').get(String(key)); if (!r) return fallback; try { return JSON.parse(r.value); } catch { return fallback; } }
+function setKv(key, value) { db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(String(key), JSON.stringify(value)); return value; }
+
 /* ---------- Turkumlar ---------- */
 const listCategories = () => db.prepare('SELECT id, doc FROM categories ORDER BY sort, rowid').all().map((r) => Object.assign(JSON.parse(r.doc), { id: r.id }));
 function replaceCategories(list) {
@@ -191,7 +195,7 @@ function dump() {
 
 module.exports = {
   db, tx, DATA_DIR, ROOT, dump,
-  getSettings, setSettings, listCategories, replaceCategories,
+  getSettings, setSettings, getKv, setKv, listCategories, replaceCategories,
   listProducts, getProduct, saveProduct, deleteProduct,
   listReels, saveReel, moveReel, deleteReel,
   listPromos, findPromo, savePromo, deletePromo,
