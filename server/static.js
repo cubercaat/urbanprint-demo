@@ -24,7 +24,9 @@ function remember(key, promise, size) {
   }
 }
 function pickEncoding(req) {
-  const a = String(req.headers['accept-encoding'] || '');
+  const raw = req.headers['accept-encoding'];
+  /* Ba'zi hosting proxylari (nginx) Accept-Encoding'ni olib tashlaydi; bunda deyarli barcha mijozlar gzip'ni qo'llaydi */
+  const a = raw === undefined && process.env.TRUST_PROXY ? 'gzip' : String(raw || '');
   if (/\bbr\b/.test(a)) return 'br';
   if (/\bgzip\b/.test(a)) return 'gzip';
   return '';

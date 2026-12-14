@@ -286,7 +286,7 @@ const route = (method, pattern, handler, opts) => {
 };
 
 const publicSettings = () => { const s = D.getSettings(); return s; };
-route('GET', '/api/health', () => ({ ok: true }));
+route('GET', '/api/health', (req) => ({ ok: true, ae: req.headers['accept-encoding'] || null }));
 route('GET', '/api/catalog', () => ({
   settings: publicSettings(),
   categories: D.listCategories(),
