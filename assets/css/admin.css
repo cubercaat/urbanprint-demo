@@ -196,3 +196,11 @@ a.kpi:hover { border-color: var(--fil); }
 .audit-row:nth-child(odd) { background: rgba(255,255,255,.015); }
 .audit-row:last-child { border-bottom: 0; }
 @media (max-width: 800px) { .audit-row { grid-template-columns: minmax(0, 1fr) auto; } .audit-row > :nth-child(4) { grid-column: 1 / -1; } }
+
+/* Ommaviy tahrir */
+.bulkbar { position: sticky; top: 8px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 14px; border-radius: 16px; background: color-mix(in srgb, var(--fil) 14%, var(--ink-2, #161b22)); border: 1px solid color-mix(in srgb, var(--fil) 45%, transparent); backdrop-filter: blur(10px); }
+.bulkbar b { margin-right: 4px; }
+.pcard.pick { cursor: pointer; position: relative; }
+.pcard.pick::after { content: ''; position: absolute; top: 10px; left: 10px; width: 26px; height: 26px; border-radius: 8px; border: 2px solid #fff; background: rgb(0 0 0 / .45); z-index: 3; }
+.pcard.pick.on { outline: 2px solid var(--fil); outline-offset: -2px; }
+.pcard.pick.on::after { background: var(--fil) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E") center / 18px no-repeat; border-color: var(--fil); }

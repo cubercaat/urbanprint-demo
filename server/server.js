@@ -9,6 +9,8 @@ const crypto = require('crypto');
 const D = require('./db');
 const pay = require('./payments');
 const shared = require('../assets/js/shared.js');
+const ST = require('./static');
+const zlib = require('zlib');
 
 const { ROOT, DATA_DIR } = D;
 const UPLOADS = path.join(DATA_DIR, 'uploads');
@@ -87,12 +89,21 @@ function sanitizePromo(b, prev) {
   return p;
 }
 
-async function notify(text) {
-  if (!TG_TOKEN || !TG_CHAT) return;
-  try {
-    await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TG_CHAT, text, disable_web_page_preview: true }) });
-  } catch (e) { console.error('Telegram xabar yuborilmadi:', e.message); }
+/* Integratsiyalar (Telegram, Yandex Metrika, Google Analytics): admin paneldan saqlanadi (bazada), env esa zaxira */
+function getIntegrations() {
+  const x = D.getKv('integrations', {}) || {};
+  return { tgToken: x.tgToken || TG_TOKEN, tgChat: x.tgChat || TG_CHAT, metrika: x.metrika || '', ga: x.ga || '' };
 }
+async function tgSend(text) {
+  const c = getIntegrations();
+  if (!c.tgToken || !c.tgChat) return { ok: false, error: 'Telegram sozlanmagan' };
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${c.tgToken}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: c.tgChat, text, disable_web_page_preview: true }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({}));
+    return j.ok ? { ok: true } : { ok: false, error: j.description || 'Telegram javob bermadi' };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+async function notify(text) { const r = await tgSend(text); if (!r.ok && r.error !== 'Telegram sozlanmagan') console.error('Telegram xabar yuborilmadi:', r.error); }
 const orderText = (o, head) => `${head} ${o.code}\n${o.name}, +${o.phone}\n${o.delivery === 'pickup' ? 'Olib ketadi' : o.address}${o.location ? `\nhttps://maps.google.com/?q=${o.location.lat},${o.location.lng}` : ''}\n\n${o.items.map((i) => `• ${i.title}${i.color ? ` (${i.color})` : ''} × ${i.qty}`).join('\n')}\n\n${o.discount ? `Chegirma: −${money(o.discount)} (${o.promo})\n` : ''}${o.fee ? `Yetkazish: ${money(o.fee)}\n` : ''}Jami: ${money(o.total)} · ${({ cash: 'admin bilan kelishilgan', payme: 'Payme', click: 'Click' })[o.payment]}${o.note ? `\nIzoh: ${o.note}` : ''}`;
 pay.setOnPaid((o) => notify(orderText(o, '✅ Toʻlandi:')));
 
@@ -254,21 +265,17 @@ async function storeFile(f) {
 
 /* ---------- Javoblar va statik fayllar ---------- */
 function send(res, status, obj, type) {
-  const body = type ? obj : JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  const body = Buffer.from(type ? obj : JSON.stringify(obj));
+  const headers = { 'Content-Type': type || 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  const enc = res.req && body.length > 1024 ? ST.pickEncoding(res.req) : '';
+  if (enc === 'br' || enc === 'gzip') {
+    try { const out = enc === 'br' ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }) : zlib.gzipSync(body, { level: 6 }); headers['Content-Encoding'] = enc; headers['Content-Length'] = out.length; res.writeHead(status, headers); return res.end(out); } catch { /* siqilmagan holda yuboramiz */ }
+  }
+  headers['Content-Length'] = body.length;
+  res.writeHead(status, headers);
   res.end(body);
 }
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.woff2': 'font/woff2' };
-function serveFile(req, res, file, maxAge) {
-  fs.stat(file, (err, st) => {
-    if (err || !st.isFile()) return send(res, 404, { error: 'Topilmadi' });
-    const headers = { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': maxAge ? `public, max-age=${maxAge}` : 'no-cache', 'Last-Modified': st.mtime.toUTCString() };
-    if (req.headers['if-modified-since'] && new Date(req.headers['if-modified-since']) >= new Date(st.mtime.toUTCString())) { res.writeHead(304, headers); return res.end(); }
-    res.writeHead(200, headers);
-    if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
-  });
-}
+const serveFile = (req, res, file, opts) => ST.serveFile(req, res, file, opts, () => send(res, 404, { error: 'Topilmadi' }));
 function safeJoin(base, rel) { const p = path.resolve(base, '.' + path.sep + rel); return p.startsWith(base + path.sep) ? p : null; }
 
 /* ---------- Marshrutlar ---------- */
@@ -326,6 +333,8 @@ route('POST', '/api/orders', async (req) => {
     result = D.insertOrder(order);
   });
   if (result.status === 'new') notify(orderText(result, '🛒 Yangi buyurtma'));
+  const low = result.items.map((i) => products.get(i.id)).filter((p) => p && p.stock != null && p.stock <= 3);
+  if (low.length) notify('⚠️ Omborda qoldiq kam:\n' + low.map((p) => `${p.title} — ${p.stock} dona`).join('\n'));
   return { id: result.id, code: result.code, total: result.total, status: result.status, payUrl: result.status === 'pending_payment' ? pay.checkoutUrl(result.payment, result) : null };
 });
 
@@ -441,7 +450,7 @@ route('POST', '/api/admin/account', async (req, prm, res) => {
 route('POST', '/api/admin/logout', (req, prm, res) => { res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`); return { ok: true }; });
 route('GET', '/api/admin/me', (req) => ({ ok: true, ...req.user, perms: shared.PERMS[req.user.role] }), { admin: true });
 route('GET', '/api/admin/data', (req) => {
-  const d = Object.assign(D.dump(), { payments: pay.availability(), telegram: !!(TG_TOKEN && TG_CHAT), me: { ...req.user, perms: shared.PERMS[req.user.role] } });
+  const d = Object.assign(D.dump(), { payments: pay.availability(), telegram: !!(getIntegrations().tgToken && getIntegrations().tgChat), me: { ...req.user, perms: shared.PERMS[req.user.role] } });
   if (!shared.can(req.user.role, 'promos')) delete d.promos;
   if (req.user.role === 'owner') { d.staff = D.listStaff().map(publicStaff); d.audit = D.listAudit(300); }
   return d;
@@ -573,11 +582,169 @@ route('POST', '/api/admin/upload', async (req) => {
   return { url: await storeFile(f) };
 }, { admin: 'products' });
 
+/* ---------- Integratsiyalar, zaxira, ommaviy tahrir ---------- */
+const ownerOnly = (req) => { if (req.user.role !== 'owner') fail(403, 'Bu boʻlim faqat egasi uchun'); };
+const maskToken = (t) => (t ? `${String(t).split(':')[0]}:••••${String(t).slice(-4)}` : '');
+route('GET', '/api/admin/integrations', (req) => {
+  ownerOnly(req);
+  const c = getIntegrations(), x = D.getKv('integrations', {}) || {};
+  return { tgTokenSet: !!c.tgToken, tgTokenHint: maskToken(c.tgToken), tgChat: c.tgChat, metrika: c.metrika, ga: c.ga, tgFromEnv: !x.tgToken && !!TG_TOKEN };
+}, { admin: true });
+route('PUT', '/api/admin/integrations', async (req) => {
+  ownerOnly(req);
+  const b = await readJson(req), x = Object.assign({}, D.getKv('integrations', {}) || {});
+  if (typeof b.tgToken === 'string' && b.tgToken.trim()) {
+    const t = b.tgToken.trim();
+    if (!/^\d{6,12}:[\w-]{30,60}$/.test(t)) fail(400, 'Bot tokeni notoʻgʻri koʻrinishda (BotFather bergan tokenni toʻliq kiriting)');
+    x.tgToken = t;
+  }
+  if (b.tgClear === true) x.tgToken = '';
+  if ('tgChat' in b) {
+    const c = String(b.tgChat || '').trim();
+    if (c && !/^(-?\d{5,20}|@[A-Za-z][\w]{4,31})$/.test(c)) fail(400, 'Chat ID raqam (masalan 123456789 yoki -100123456789) yoki @kanal_nomi boʻlsin');
+    x.tgChat = c;
+  }
+  if ('metrika' in b) { const m = String(b.metrika || '').trim(); if (m && !/^\d{5,12}$/.test(m)) fail(400, 'Yandex Metrika raqami notoʻgʻri (faqat raqam)'); x.metrika = m; }
+  if ('ga' in b) { const g = String(b.ga || '').trim().toUpperCase(); if (g && !/^G-[A-Z0-9]{4,15}$/.test(g)) fail(400, 'Google Analytics ID "G-XXXXXXXXXX" koʻrinishida boʻlsin'); x.ga = g; }
+  D.setKv('integrations', x); pageCache.clear();
+  return { ok: true };
+}, { admin: true, audit: 'Integratsiyalar saqlandi' });
+route('POST', '/api/admin/integrations/test', async (req) => {
+  ownerOnly(req);
+  const r = await tgSend('✅ 3D UrbanPrint: Telegram ulandi. Endi yangi buyurtmalar shu yerga keladi.');
+  if (!r.ok) fail(400, r.error === 'Telegram sozlanmagan' ? 'Avval bot tokeni va chat ID ni saqlang' : `Yuborilmadi: ${r.error}. Botga avval /start yozganingizni tekshiring`);
+  return { ok: true };
+}, { admin: true });
+
+route('GET', '/api/admin/backup', (req) => {
+  ownerOnly(req);
+  const d = new Date(), stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+  const file = path.join(DATA_DIR, 'backups', `tmp-${Date.now()}.db`);
+  D.backupTo(file);
+  return { __file: file, name: `urbanprint-${stamp}.db`, remove: true };
+}, { admin: true, audit: 'Zaxira nusxa yuklab olindi' });
+
+/* Har kuni avtomatik zaxira: DATA_DIR/backups, oxirgi 7 tasi saqlanadi */
+function autoBackup() {
+  try {
+    const dir = path.join(DATA_DIR, 'backups');
+    const day = new Date().toISOString().slice(0, 10);
+    const f = path.join(dir, `auto-${day}.db`);
+    if (!fs.existsSync(f)) D.backupTo(f);
+    fs.readdirSync(dir).filter((n) => /^auto-\d{4}-\d{2}-\d{2}\.db$/.test(n)).sort().slice(0, -7).forEach((n) => { try { fs.unlinkSync(path.join(dir, n)); } catch { /* muhim emas */ } });
+    fs.readdirSync(dir).filter((n) => /^tmp-\d+\.db$/.test(n) && Date.now() - Number(n.slice(4, -3)) > 3600e3).forEach((n) => { try { fs.unlinkSync(path.join(dir, n)); } catch { /* muhim emas */ } });
+  } catch (e) { console.error('Avto zaxira:', e.message); }
+}
+
+route('PATCH', '/api/admin/products-bulk', async (req) => {
+  const b = await readJson(req);
+  const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => Number.isInteger(n)).slice(0, 500);
+  if (!ids.length) fail(400, 'Mahsulotlarni tanlang');
+  const act = String(b.action || ''), val = b.value;
+  const ACTS = ['activate', 'deactivate', 'feature', 'unfeature', 'category', 'price_percent', 'stock_set'];
+  if (!ACTS.includes(act)) fail(400, 'Nomaʻlum amal');
+  let pct = 0, stock = null, cat = '';
+  if (act === 'price_percent') { pct = Number(val); if (!Number.isFinite(pct) || pct === 0 || pct < -90 || pct > 500) fail(400, 'Foiz -90 dan 500 gacha, nolga teng emas'); }
+  if (act === 'stock_set') { if (val === null || val === '') stock = null; else { stock = Math.round(Number(val)); if (!Number.isFinite(stock) || stock < 0) fail(400, 'Qoldiq 0 yoki undan katta boʻlsin'); } }
+  if (act === 'category') { cat = String(val || ''); if (!D.listCategories().some((c) => c.id === cat)) fail(400, 'Turkumni tanlang'); }
+  let n = 0;
+  D.tx(() => {
+    ids.forEach((id) => {
+      const p = D.getProduct(id); if (!p) return;
+      if (act === 'activate') p.active = true;
+      else if (act === 'deactivate') p.active = false;
+      else if (act === 'feature') p.featured = true;
+      else if (act === 'unfeature') p.featured = false;
+      else if (act === 'category') p.category = cat;
+      else if (act === 'stock_set') p.stock = stock;
+      else if (act === 'price_percent') {
+        const next = (v) => Math.max(0, Math.round((Number(v) || 0) * (1 + pct / 100) / 100) * 100);
+        p.price = next(p.price); if (p.oldPrice) p.oldPrice = next(p.oldPrice);
+      }
+      D.saveProduct(p); n += 1;
+    });
+  });
+  req.auditNote = `${act}${act === 'price_percent' ? ' ' + pct + '%' : ''}: ${n} ta`;
+  return { ok: true, updated: n };
+}, { admin: 'products', audit: 'Mahsulotlar ommaviy oʻzgartirildi' });
+
+/* ---------- SEO: bosh sahifa, mahsulot sahifalari, sitemap ---------- */
+const pageCache = new Map();
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const jsonLd = (o) => JSON.stringify(o).replace(/</g, '\\u003c');
+function baseUrl(req) {
+  const env = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  if (env) return env;
+  return `${req.secure ? 'https' : 'http'}://${req.headers.host || 'localhost'}`;
+}
+const absUrl = (base, u) => (/^https?:\/\//.test(u || '') ? u : `${base}/${String(u || 'assets/img/lamp-orange.webp').replace(/^\//, '')}`);
+function analyticsSnippet() {
+  const c = getIntegrations(); let out = '';
+  if (c.metrika) out += `ym=${JSON.stringify(Number(c.metrika))};`;
+  if (c.ga) out += `ga=${JSON.stringify(c.ga)};`;
+  if (!out) return '';
+  /* Statistika sahifa to'liq yuklangandan keyin, bo'sh vaqtda yuklanadi: tezlikka ta'sir qilmaydi */
+  return `<script>(function(){var ym,ga;${out}function go(){if(ga){var s=document.createElement('script');s.async=1;s.src='https://www.googletagmanager.com/gtag/js?id='+ga;document.head.appendChild(s);window.dataLayer=window.dataLayer||[];window.gtag=function(){dataLayer.push(arguments)};gtag('js',new Date());gtag('config',ga)}if(ym){(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();k=e.createElement(t);a=e.getElementsByTagName(t)[0];k.async=1;k.src=r;a.parentNode.insertBefore(k,a)})(window,document,'script','https://mc.yandex.ru/metrika/tag.js','ymetrika');ymetrika(ym,'init',{clickmap:true,trackLinks:true,accurateTrackBounce:true})}}addEventListener('load',function(){(window.requestIdleCallback||function(f){setTimeout(f,1500)})(go)})})()</script>`;
+}
+function homeHead(base) {
+  const s = D.getSettings();
+  const tel = String(s.phone || '').replace(/\D/g, '');
+  const ld = { '@context': 'https://schema.org', '@type': 'LocalBusiness', name: s.brand || '3D UrbanPrint', url: base + '/', image: absUrl(base, 'assets/img/lamp-orange.webp'), description: 'Toshkentdagi 3D bosma studiyasi: dizayn svetilniklar, breloklar, figuralar, logotipli sovgʻalar va maxsus buyurtmalar.', areaServed: 'UZ', priceRange: 'UZS' };
+  if (tel) ld.telephone = '+' + tel;
+  if (s.city) ld.address = { '@type': 'PostalAddress', addressLocality: s.city, addressCountry: 'UZ' };
+  if (s.instagram) ld.sameAs = [String(s.instagram).startsWith('http') ? s.instagram : 'https://instagram.com/' + String(s.instagram).replace(/^@/, '')];
+  return `<link rel="canonical" href="${esc(base)}/">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="3D UrbanPrint">\n<meta property="og:url" content="${esc(base)}/">\n<meta property="og:locale" content="uz_UZ">\n<meta name="twitter:card" content="summary_large_image">\n<script type="application/ld+json">${jsonLd(ld)}</script>\n${analyticsSnippet()}\n`;
+}
+function servePage(req, res, name) {
+  const file = path.join(ROOT, name + '.html');
+  let st; try { st = fs.statSync(file); } catch { return send(res, 404, { error: 'Topilmadi' }); }
+  const base = baseUrl(req);
+  const integ = D.getKv('integrations', {}) || {};
+  const key = `${name}|${base}|${st.mtimeMs}|${integ.metrika || ''}|${integ.ga || ''}|${D.getSettings().brand || ''}`;
+  let html = pageCache.get(key);
+  if (!html) {
+    html = fs.readFileSync(file, 'utf8')
+      .replace(/(<meta property="og:image" content=")([^"]+)(")/, (m, a, u, z) => a + absUrl(base, u) + z)
+      .replace('</head>', homeHead(base) + '</head>');
+    if (pageCache.size > 20) pageCache.clear();
+    pageCache.set(key, html);
+  }
+  return ST.sendBuffer(req, res, Buffer.from(html), 'text/html; charset=utf-8', { key, cacheControl: 'no-cache' });
+}
+function serveSitemap(req, res) {
+  const base = baseUrl(req);
+  const day = new Date().toISOString().slice(0, 10);
+  const urls = [`<url><loc>${base}/</loc><lastmod>${day}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>`]
+    .concat(D.listProducts().filter((p) => p.active !== false).map((p) => `<url><loc>${base}/p/${p.id}</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>`));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
+  return ST.sendBuffer(req, res, Buffer.from(xml), 'application/xml; charset=utf-8', { cacheControl: 'public, max-age=3600' });
+}
+/* Mahsulot sahifasi: Telegram/Instagram/Google havolani chiroyli koʻrsatishi uchun; odamlar darhol asosiy saytdagi oynaga oʻtadi */
+function serveProductPage(req, res, id) {
+  const pr = D.getProduct(id);
+  if (!pr || pr.active === false) { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-cache' }); return res.end(); }
+  const base = baseUrl(req), s = D.getSettings(), brand = s.brand || '3D UrbanPrint';
+  const img = absUrl(base, (pr.images || [])[0]);
+  const desc = String(pr.description || `${pr.title} — ${brand}`).replace(/\s+/g, ' ').slice(0, 180);
+  const url = `${base}/p/${pr.id}`;
+  const ld = { '@context': 'https://schema.org', '@type': 'Product', name: pr.title, image: (pr.images || []).slice(0, 4).map((x) => absUrl(base, x)), description: desc, brand: { '@type': 'Brand', name: brand },
+    offers: { '@type': 'Offer', url, priceCurrency: 'UZS', price: String(pr.price || 0), availability: pr.stock === 0 ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock' } };
+  const html = `<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(pr.title)} — ${esc(brand)}</title><meta name="description" content="${esc(desc)}"><link rel="canonical" href="${esc(url)}">
+<meta property="og:type" content="product"><meta property="og:site_name" content="${esc(brand)}"><meta property="og:title" content="${esc(pr.title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(url)}"><meta property="og:image" content="${esc(img)}">
+<meta property="product:price:amount" content="${esc(pr.price || 0)}"><meta property="product:price:currency" content="UZS"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0E1218"><script type="application/ld+json">${jsonLd(ld)}</script>
+<style>body{margin:0;background:#0E1218;color:#f2efe9;font:17px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px}a{color:#FF7A1A}img{max-width:min(420px,90vw);border-radius:16px}</style>
+<script>location.replace('/#p-${pr.id}')</script></head><body><main><img src="${esc(img)}" alt="${esc(pr.title)}"><h1>${esc(pr.title)}</h1><p>${esc(desc)}</p><p><a href="/#p-${pr.id}">${esc(brand)} saytida koʻrish →</a></p></main></body></html>`;
+  return ST.sendBuffer(req, res, Buffer.from(html), 'text/html; charset=utf-8', { cacheControl: 'no-cache' });
+}
+
 /* ---------- Server ---------- */
 const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=()');
   /* Proksi ortida (TRUST_PROXY): haqiqiy IP — proksi X-Forwarded-For ning OXIRIGA qo'shgan qiymat; birinchi qiymatni mijozning o'zi soxtalashtirishi mumkin.
      Tekshirilgan: ahost (Passenger) "soxta, haqiqiy" ko'rinishida beradi. Zaxira: X-Real-IP. */
   const trust = !!process.env.TRUST_PROXY;
@@ -585,6 +752,7 @@ const server = http.createServer(async (req, res) => {
   req.ip = ((trust ? fwd : '') || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim();
   req.secure = !!(req.socket.encrypted || (trust && proto === 'https'));
+  if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, { error: 'Notoʻgʻri manzil' }); }
   let p;
@@ -614,6 +782,13 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="buyurtmalar.csv"', 'Cache-Control': 'no-store' });
           return res.end('﻿' + out.__csv);
         }
+        if (out && out.__file) {
+          const st = fs.statSync(out.__file);
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size, 'Content-Disposition': `attachment; filename="${out.name}"`, 'Cache-Control': 'no-store' });
+          const rs = fs.createReadStream(out.__file); rs.pipe(res);
+          rs.on('close', () => { if (out.remove) { try { fs.unlinkSync(out.__file); } catch { /* muhim emas */ } } });
+          return;
+        }
         return send(res, 200, out);
       } catch (e) {
         const status = e.status || 500;
@@ -624,15 +799,25 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: 'Topilmadi' });
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Ruxsat etilmagan' });
-  if (p === '/' || p === '/index.html') return serveFile(req, res, path.join(ROOT, 'index.html'));
-  if (p === '/admin' || p === '/admin.html') return serveFile(req, res, path.join(ROOT, 'admin.html'));
+  if (p === '/' || p === '/index.html') return servePage(req, res, 'index');
+  if (p === '/admin' || p === '/admin.html') { res.setHeader('X-Robots-Tag', 'noindex, nofollow'); return serveFile(req, res, path.join(ROOT, 'admin.html')); }
+  if (p === '/robots.txt') return ST.sendBuffer(req, res, Buffer.from(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${baseUrl(req)}/sitemap.xml\n`), 'text/plain; charset=utf-8', { cacheControl: 'public, max-age=3600' });
+  if (p === '/sitemap.xml') return serveSitemap(req, res);
+  const pm = /^\/p\/(\d+)\/?$/.exec(p);
+  if (pm) return serveProductPage(req, res, Number(pm[1]));
   if (p === '/data/seed.json') return serveFile(req, res, path.join(ROOT, 'data', 'seed.json'));
-  if (p === '/sw.js') { res.setHeader('Service-Worker-Allowed', '/'); return serveFile(req, res, path.join(ROOT, 'sw.js')); }
-  if (p === '/manifest.webmanifest') return serveFile(req, res, path.join(ROOT, 'manifest.webmanifest'));
-  if (p.startsWith('/uploads/')) { const f = safeJoin(UPLOADS, p.slice(9)); return f ? serveFile(req, res, f, 2592000) : send(res, 404, { error: 'Topilmadi' }); }
-  if (p.startsWith('/assets/')) { const f = safeJoin(path.join(ROOT, 'assets'), p.slice(8)); return f ? serveFile(req, res, f, 86400) : send(res, 404, { error: 'Topilmadi' }); }
+  if (p === '/sw.js') return serveFile(req, res, path.join(ROOT, 'sw.js'), { kind: 'page', extra: { 'Service-Worker-Allowed': '/' } });
+  if (p === '/manifest.webmanifest') return serveFile(req, res, path.join(ROOT, 'manifest.webmanifest'), { kind: 'page' });
+  if (p === '/favicon.ico') { res.writeHead(302, { Location: '/assets/img/icon-192.png', 'Cache-Control': 'public, max-age=86400' }); return res.end(); }
+  if (p.startsWith('/uploads/')) { const f = safeJoin(UPLOADS, p.slice(9)); return f ? serveFile(req, res, f, { kind: 'immutable' }) : send(res, 404, { error: 'Topilmadi' }); }
+  if (p.startsWith('/assets/')) { const f = safeJoin(path.join(ROOT, 'assets'), p.slice(8)); return f ? serveFile(req, res, f, { versioned: /[?&]v=\d+/.test(url.search) }) : send(res, 404, { error: 'Topilmadi' }); }
   return send(res, 404, { error: 'Topilmadi' });
 });
 
-if (AUTOSTART) server.listen(PORT, () => console.log(`3D UrbanPrint ishlayapti: http://localhost:${PORT}   Admin panel: http://localhost:${PORT}/admin`));
+if (AUTOSTART) {
+  server.listen(PORT, () => console.log(`3D UrbanPrint ishlayapti: http://localhost:${PORT}   Admin panel: http://localhost:${PORT}/admin`));
+  setTimeout(autoBackup, 20e3); setInterval(autoBackup, 6 * 3600e3).unref();
+  const A = (f) => path.join(ROOT, 'assets', f);
+  ST.warm([path.join(ROOT, 'index.html'), A('js/three.min.js'), A('js/site.js'), A('js/printer3d.js'), A('js/admin.js'), A('js/i18n.js'), A('js/store.js'), A('js/ui.js'), A('js/shared.js'), A('css/site.css'), A('css/fonts.css')].map((f) => f));
+}
 module.exports = { server };

@@ -189,12 +189,14 @@ function seedIfEmpty() {
 }
 seedIfEmpty();
 
+/* Bazaning izchil nusxasi (server ishlab turganda ham xavfsiz) */
+function backupTo(file) { fs.mkdirSync(path.dirname(file), { recursive: true }); try { fs.unlinkSync(file); } catch { /* yoʻq */ } db.exec("VACUUM INTO '" + String(file).replace(/'/g, "''") + "'"); return file; }
 function dump() {
   return { settings: getSettings(), categories: listCategories(), products: listProducts(), reels: listReels(), promos: listPromos(), orders: listOrders(), requests: listRequests(), reviews: listReviews() };
 }
 
 module.exports = {
-  db, tx, DATA_DIR, ROOT, dump,
+  db, tx, DATA_DIR, ROOT, dump, backupTo,
   getSettings, setSettings, getKv, setKv, listCategories, replaceCategories,
   listProducts, getProduct, saveProduct, deleteProduct,
   listReels, saveReel, moveReel, deleteReel,

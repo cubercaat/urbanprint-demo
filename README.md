@@ -122,3 +122,11 @@ data/seed.json             boshlangʻich mahsulotlar, turkumlar, videolar, promo
 server/                    server.js (API), db.js (SQLite), payments.js (Payme, Click)
 Dockerfile, render.yaml    joylash
 ```
+
+## Tezlik va yangi imkoniyatlar (v9)
+
+- **Tezlik:** brotli/gzip siqish (xotirada keshlanadi), ETag/304, versiyalangan fayllar uchun 1 yillik immutable kesh, oʻz serverimizdagi shriftlar (Google Fonts yoʻq), `defer` skriptlar, three.js faqat kuchli qurilmada va sahifa yuklangandan keyin yuklanadi. Oddiy telefon/sekin internetda "yengil rejim" (`html.lite`): 3D oʻrniga tayyor render, ogʻir effektlar oʻchiq. `?3d=1` majburan yoqadi, `?no3d` oʻchiradi.
+- **SEO:** `/sitemap.xml`, `/robots.txt`, canonical, Open Graph, JSON-LD, `/p/:id` mahsulot ulashish sahifalari.
+- **Admin (Sozlamalar):** Telegram bildirishnoma (yangi buyurtma, kam qolgan tovar), Yandex Metrika / Google Analytics ID, bazani yuklab olish (SQLite), ommaviy tahrir (narx %, faol/nofaol, kategoriya, qoldiq).
+- **Avto-zaxira:** har kuni `DATA_DIR/backups` ichiga, oxirgi 7 tasi saqlanadi.
+- **Uxlab qolmasligi uchun (Ahost cron):** `*/5 * * * * curl -s https://3durbanprint.uz/api/health >/dev/null`

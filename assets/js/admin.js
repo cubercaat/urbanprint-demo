@@ -372,9 +372,10 @@
   }
 
   /* ---------- Mahsulotlar ---------- */
-  let pq = '', pcat = 'all';
+  let pq = '', pcat = 'all', bulkMode = false; const picked = new Set(); let bulkUpdate = () => {};
   function viewProducts() {
     topActions.append(h('button', { class: 'btn btn-sm', type: 'button', text: '+ Yangi mahsulot', onclick: () => editProduct(null) }));
+    if (Store.mode !== 'demo') topActions.append(h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: bulkMode ? 'Tanlashni yopish' : 'Ommaviy tahrir', onclick: () => { bulkMode = !bulkMode; picked.clear(); refresh(); } }));
     const s = h('input', { type: 'search', placeholder: 'Qidirish', value: pq, 'aria-label': 'Qidirish' });
     const grid = h('div', { class: 'pgrid' });
     const paint = () => {
@@ -383,20 +384,55 @@
       grid.replaceChildren(...(list.length ? list.map(productCard) : [h('div', { class: 'empty-sm', style: { gridColumn: '1/-1' }, text: 'Mahsulot topilmadi' })]));
     };
     s.addEventListener('input', () => { pq = s.value; paint(); });
+    const visible = () => data.products.filter((p) => (pcat === 'all' || p.category === pcat) && (!pq || p.title.toLowerCase().includes(pq.toLowerCase())));
+    if (bulkMode) content.append(bulkBar(visible, paint));
     const cs = h('select', { class: 'select', style: { width: 'auto', borderRadius: '999px' }, 'aria-label': 'Turkum' }, h('option', { value: 'all', text: 'Barcha turkumlar' }), data.categories.map((c) => h('option', { value: c.id, text: c.name, selected: c.id === pcat })));
     cs.addEventListener('change', () => { pcat = cs.value; paint(); });
     content.append(h('div', { class: 'filters' }, h('label', { class: 'search', html: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' }, s), cs), grid);
     paint();
   }
+  /* Ommaviy tahrir paneli: tanlangan mahsulotlarga bir yoʻla amal qoʻllash */
+  function bulkBar(visible, paint) {
+    const count = h('b', { text: '0 ta tanlandi' });
+    const act = h('select', { class: 'select', 'aria-label': 'Amal', style: { width: 'auto' } },
+      h('option', { value: '', text: 'Amalni tanlang…' }), h('option', { value: 'activate', text: 'Saytga chiqarish' }), h('option', { value: 'deactivate', text: 'Saytdan yashirish' }),
+      h('option', { value: 'feature', text: 'Tanlovga qoʻshish (★)' }), h('option', { value: 'unfeature', text: 'Tanlovdan olish' }),
+      h('option', { value: 'category', text: 'Turkumini oʻzgartirish' }), h('option', { value: 'price_percent', text: 'Narxni foizga oʻzgartirish' }), h('option', { value: 'stock_set', text: 'Qoldiqni belgilash' }));
+    const cat = h('select', { class: 'select', hidden: true, style: { width: 'auto' } }, data.categories.map((c) => h('option', { value: c.id, text: c.name || c.id })));
+    const val = h('input', { class: 'input', hidden: true, inputmode: 'numeric', style: { width: '150px' } });
+    act.addEventListener('change', () => {
+      cat.hidden = act.value !== 'category'; val.hidden = !['price_percent', 'stock_set'].includes(act.value);
+      val.placeholder = act.value === 'price_percent' ? 'Foiz, masalan -10 yoki 15' : 'Qoldiq (boʻsh = hisoblanmaydi)'; val.value = '';
+    });
+    const apply = h('button', { class: 'btn btn-sm', type: 'button', text: 'Qoʻllash' });
+    bulkUpdate = () => { count.textContent = `${picked.size} ta tanlandi`; };
+    const all = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Hammasini tanlash', onclick: () => { const v = visible(); const allOn = v.every((p) => picked.has(p.id)); v.forEach((p) => (allOn ? picked.delete(p.id) : picked.add(p.id))); paint(); bulkUpdate(); } });
+    apply.addEventListener('click', async () => {
+      if (!picked.size) return toast('Avval mahsulotlarni tanlang', true);
+      if (!act.value) return toast('Amalni tanlang', true);
+      let value = null;
+      if (act.value === 'category') value = cat.value;
+      if (act.value === 'price_percent') { value = Number(String(val.value).replace(',', '.')); if (!value) return toast('Foizni kiriting (masalan -10 yoki 15)', true); }
+      if (act.value === 'stock_set') value = val.value.trim() === '' ? null : Number(val.value);
+      const msg = { activate: 'saytga chiqariladi', deactivate: 'saytdan yashiriladi', feature: 'tanlovga qoʻshiladi', unfeature: 'tanlovdan olinadi', category: 'turkumi oʻzgaradi', price_percent: `narxi ${value > 0 ? '+' : ''}${value}% oʻzgaradi`, stock_set: 'qoldigʻi belgilanadi' }[act.value];
+      if (!(await confirmBox(`${picked.size} ta mahsulot ${msg}. Davom etamizmi?`, 'Qoʻllash'))) return;
+      const r = await run(() => A.bulkProducts({ ids: [...picked], action: act.value, value }), 'Bajarildi'); toast(`${r.updated} ta mahsulot yangilandi`);
+      picked.clear(); refresh();
+    });
+    bulkUpdate();
+    return h('div', { class: 'bulkbar' }, count, all, act, cat, val, apply);
+  }
   function productCard(p) {
     const tg = h('label', { class: 'toggle', title: 'Saytda koʻrinadi' }, h('input', { type: 'checkbox', checked: p.active !== false }), h('i'), h('span', { class: 'hide-sm', text: 'Saytda' }));
     tg.querySelector('input').addEventListener('change', (e) => run(() => A.saveProduct({ id: p.id, active: e.target.checked }), e.target.checked ? 'Saytga chiqarildi' : 'Saytdan yashirildi').then(refresh));
-    return h('div', { class: 'pcard' + (p.active === false ? ' off' : '') },
+    const card = h('div', { class: 'pcard' + (p.active === false ? ' off' : '') + (bulkMode ? ' pick' : '') + (bulkMode && picked.has(p.id) ? ' on' : '') },
       h('div', { class: 'pimg', onclick: () => editProduct(p) }, (p.images || [])[0] ? h('img', { src: p.images[0], alt: '' }) : null,
         h('div', { class: 'card-badges' }, (p.badges || []).map((b) => h('span', { class: 'badge ' + b, text: BADGES[b] })))),
       h('div', { class: 'pbody' }, h('small', { class: 'muted', text: catName(p.category) + (p.featured ? ' · ★ tanlov' : '') }), h('b', { text: p.title }), h('span', { class: 'price', style: { fontSize: '16px' }, text: p.price ? money(p.price) : 'Narxi kelishiladi' }),
         p.stock != null ? h('small', { style: { color: p.stock <= 3 ? '#FFB867' : 'var(--faint)' }, text: p.stock ? `Omborda: ${p.stock} dona` : 'Tugagan' }) : null,
         h('div', { class: 'pfoot' }, tg, h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Tahrirlash', onclick: () => editProduct(p) }))));
+    if (bulkMode) card.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (picked.has(p.id)) picked.delete(p.id); else picked.add(p.id); card.classList.toggle('on', picked.has(p.id)); bulkUpdate(); }, true);
+    return card;
   }
   function editProduct(p0) {
     const isNew = !p0;
@@ -619,8 +655,44 @@
     else {
       content.append(h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Toʻlov va Telegram' })),
         h('p', { class: 'muted', text: 'Hozircha toʻlov admin bilan kelishib amalga oshiriladi: mijoz buyurtma beradi, admin u bilan bogʻlanadi. Payme, Click va Telegram kalitlari serverda berilsa, ular ham yoqiladi (README’da batafsil).' })));
-      if (data.me && data.me.role === 'owner') content.append(accountBox());
+      if (data.me && data.me.role === 'owner') { content.append(integrationsBox()); content.append(backupBox()); content.append(accountBox()); }
     }
+  }
+  /* Telegram xabarnoma va statistika (Yandex Metrika, Google Analytics) */
+  function integrationsBox() {
+    const box = h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Telegram xabarnoma va statistika' })), h('p', { class: 'muted', text: 'Yuklanmoqda…' }));
+    A.getIntegrations().then((c) => {
+      const tok = h('input', { class: 'input', id: 'in-t', autocomplete: 'off', spellcheck: 'false', placeholder: c.tgTokenSet ? `Saqlangan: ${c.tgTokenHint} (oʻzgartirish uchun yangisini kiriting)` : '123456789:AA… (BotFather bergan token)' });
+      const chat = h('input', { class: 'input', id: 'in-c', value: c.tgChat || '', placeholder: '123456789 yoki -100123456789 yoki @kanal', autocomplete: 'off' });
+      const ym = h('input', { class: 'input', id: 'in-y', value: c.metrika || '', inputmode: 'numeric', placeholder: 'Masalan: 12345678' });
+      const ga = h('input', { class: 'input', id: 'in-g', value: c.ga || '', placeholder: 'G-XXXXXXXXXX', autocapitalize: 'characters' });
+      const save = h('button', { class: 'btn', type: 'submit', text: 'Saqlash' });
+      const test = h('button', { class: 'btn btn-ghost', type: 'button', text: 'Telegramga sinov xabari' });
+      const form = h('form', { class: 'stack', novalidate: true },
+        h('p', { class: 'muted', text: c.tgFromEnv ? 'Telegram hozir serverdagi sozlamadan ishlayapti. Bu yerga kiritsangiz, shu ustun turadi.' : 'Yangi buyurtma, savol, sharh va omborda qoldiq kam boʻlganda Telegramga xabar keladi. Bot yaratish: Telegramda @BotFather → /newbot. Chat ID uchun botga /start yozing va @userinfobot dan ID ni oling.' }),
+        h('div', { class: 'form-grid' },
+          h('div', { class: 'field full' }, h('label', { for: 'in-t', text: 'Bot tokeni' }), tok),
+          h('div', { class: 'field full' }, h('label', { for: 'in-c', text: 'Chat ID yoki @kanal' }), chat),
+          h('div', { class: 'field' }, h('label', { for: 'in-y', text: 'Yandex Metrika raqami' }), ym),
+          h('div', { class: 'field' }, h('label', { for: 'in-g', text: 'Google Analytics (G-…)' }), ga)),
+        h('div', { class: 'row-end' }, test, save));
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault(); save.disabled = true;
+        try { await run(() => A.saveIntegrations({ tgToken: tok.value.trim(), tgChat: chat.value.trim(), metrika: ym.value.trim(), ga: ga.value.trim() }), 'Saqlandi'); refresh(); } catch { /* xabar koʻrsatildi */ } finally { save.disabled = false; }
+      });
+      test.addEventListener('click', async () => {
+        test.disabled = true;
+        try { await run(() => A.saveIntegrations({ tgToken: tok.value.trim(), tgChat: chat.value.trim() })); await run(() => A.testTelegram(), 'Sinov xabari yuborildi. Telegramni tekshiring'); } catch { /* xabar koʻrsatildi */ } finally { test.disabled = false; }
+      });
+      box.replaceChildren(h('div', { class: 'box-head' }, h('h2', { text: 'Telegram xabarnoma va statistika' })), form);
+    }).catch((e) => box.replaceChildren(h('p', { class: 'muted', text: e.message })));
+    return box;
+  }
+  /* Zaxira: baza nusxasini yuklab olish (har kuni serverda ham avtomatik saqlanadi) */
+  function backupBox() {
+    return h('div', { class: 'box' }, h('div', { class: 'box-head' }, h('h2', { text: 'Zaxira nusxa' })),
+      h('p', { class: 'muted', text: 'Buyurtmalar, mahsulotlar va sozlamalarning to‘liq nusxasi (.db fayl). Server har kuni oxirgi 7 kunlik avtomatik nusxani ham saqlab boradi. Faylni xavfsiz joyda saqlang: unda mijozlar maʼlumoti bor.' }),
+      h('div', { class: 'row-end' }, h('a', { class: 'btn btn-ghost', href: 'api/admin/backup', download: '', text: 'Zaxira nusxani yuklab olish' })));
   }
   /* Egasi o'z login va parolini almashtiradi */
   function accountBox() {

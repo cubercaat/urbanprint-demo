@@ -8,6 +8,28 @@
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
   const $ = (id) => document.getElementById(id);
   const NO3D = /[?&]no3d\b/.test(location.search);
+  /* 3D faqat kuchli qurilmada va tez internetda yuklanadi; boshqalarda tayyor rasm koʻrsatiladi (sayt tez va yengil ochiladi) */
+  const FORCE3D = /[?&]3d=1\b/.test(location.search);
+  const capable3d = (function () {
+    if (NO3D) return false;
+    if (FORCE3D) return true;
+    const nav = navigator, con = nav.connection || {};
+    if (con.saveData || /(^|-)2g$/.test(con.effectiveType || '')) return false;
+    if (nav.deviceMemory && nav.deviceMemory < 4) return false;
+    if (nav.hardwareConcurrency && nav.hardwareConcurrency < 4) return false;
+    try { const c = document.createElement('canvas'); if (!(c.getContext('webgl2') || c.getContext('webgl'))) return false; } catch { return false; }
+    return true;
+  })();
+  /* Oddiy telefonlar uchun yengil rejim: ogʻir effektlar oʻchadi, sayt ravon ishlaydi */
+  const LITE = !capable3d;
+  document.documentElement.classList.toggle('lite', LITE);
+  const q3d = []; let ready3d = false;
+  const on3d = (fn) => { if (ready3d) { try { fn(); } catch (e) { console.error(e); } } else q3d.push(fn); };
+  function load3d() {
+    const add = (src, cb) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = cb; s.onerror = () => { q3d.length = 0; }; document.head.append(s); };
+    add('assets/js/three.min.js?v=9', () => add('assets/js/printer3d.js?v=9', () => { ready3d = true; q3d.splice(0).forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); }));
+  }
+  if (capable3d) { if (document.readyState === 'complete') load3d(); else addEventListener('load', load3d, { once: true }); }
   const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* yopiq */ } } };
   const IC = {
     ig: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor"/></svg>',
@@ -35,15 +57,15 @@
     if (document.documentElement.classList.contains('seen') || reduce) { el.remove(); return { done() {} }; }
     let shown = 0, target = 30, finished = false; const t0 = performance.now();
     (function tick() {
-      shown += (target - shown) * 0.08; num.textContent = Math.min(100, Math.round(shown));
-      if (finished && shown > 99.4) { num.textContent = 100; el.classList.add('done'); setTimeout(() => el.remove(), 1000); return; }
+      shown += (target - shown) * 0.16; num.textContent = Math.min(100, Math.round(shown));
+      if (finished && shown > 99.4) { num.textContent = 100; el.classList.add('done'); setTimeout(() => el.remove(), 700); return; }
       requestAnimationFrame(tick);
     })();
     addEventListener('load', () => { target = Math.max(target, 80); });
-    setTimeout(() => { target = Math.max(target, 65); }, 600);
-    return { done() { const wait = Math.max(0, 1500 - (performance.now() - t0)); setTimeout(() => { target = 100; finished = true; try { sessionStorage.setItem('up_seen', '1'); } catch { /* yopiq */ } }, wait); } };
+    setTimeout(() => { target = Math.max(target, 65); }, 250);
+    return { done() { const wait = Math.max(0, 450 - (performance.now() - t0)); setTimeout(() => { target = 100; finished = true; try { sessionStorage.setItem('up_seen', '1'); } catch { /* yopiq */ } }, wait); } };
   })();
-  setTimeout(() => loader.done(), 3500);
+  setTimeout(() => loader.done(), 2500);
 
   /* ================= Sarlavha, menyu, til ================= */
   const head = $('head'), progress = $('progress'), fab = $('fab');
@@ -112,7 +134,9 @@
     });
   }
   (function heroLines() {
-    const cv = $('heroLines'); const ctx = cv.getContext('2d'); const hero = cv.parentElement;
+    const cv = $('heroLines'); const hero = cv.parentElement;
+    if (LITE) { cv.hidden = true; return; }
+    const ctx = cv.getContext('2d');
     let W = 0, H = 0, running = true, mx = 0.5; const t0 = performance.now();
     const embers = Array.from({ length: 30 }, () => ({ x: Math.random(), y: Math.random(), s: 0.5 + Math.random() * 1.5, v: 0.015 + Math.random() * 0.05, c: Math.random() < 0.7 }));
     function size() { const d = Math.min(2, devicePixelRatio || 1); W = hero.clientWidth; H = hero.clientHeight; cv.width = W * d; cv.height = H * d; ctx.setTransform(d, 0, 0, d, 0, 0); }
@@ -138,7 +162,7 @@
   })();
 
   /* Fon: haqiqiy 3D printer to'xtovsiz chop etadi; o'ngdagi "chipta" uning holatini ko'rsatadi */
-  (function hero3d() {
+  on3d(function hero3d() {
     const canvas = $('hero3d');
     const NAMES = { lamp: 'Lamp-01', lampTall: { uz: 'Burama svetilnik', ru: 'Витой светильник', en: 'Twisted lamp' }, pawn: { uz: 'Shaxmat piyodasi', ru: 'Шахматная пешка', en: 'Chess pawn' } };
     const MAT = { lamp: 'PLA', lampTall: 'PLA Silk', pawn: 'PETG' };
@@ -181,16 +205,15 @@
     }
     loop.step(0); requestAnimationFrame(() => canvas.classList.add('ready'));
     requestAnimationFrame(tick);
-  })();
+  });
 
   /* ================= Skroll bilan chop etish sahnasi ================= */
   (function printScene() {
     const scene = $('jarayon'); const canvas = $('printer3d'); const fallback = $('printerFallback');
     const steps = [...scene.querySelectorAll('.step')]; const label = $('layerLabel'); const fill = $('meterFill');
-    let hero = null;
-    try { if (window.THREE && window.UP3D && !NO3D) hero = UP3D.createHero(canvas, { kind: 'lamp' }); } catch (e) { hero = null; }
-    if (!hero) { canvas.hidden = true; fallback.hidden = false; }
-    const N = hero ? hero.obj.N : 100;
+    let hero = null; let N = 100;
+    canvas.hidden = true; fallback.hidden = false;
+    on3d(() => { try { hero = UP3D.createHero(canvas, { kind: 'lamp' }); N = hero.obj.N; canvas.hidden = false; fallback.hidden = true; lastDraw = -1; } catch (e) { hero = null; } });
     let cur = 0, lastStep = -1, lastDraw = -1, near = false;
     new IntersectionObserver(([en]) => { near = en.isIntersecting; }, { rootMargin: '200px' }).observe(scene);
     const progressOf = () => { const total = scene.offsetHeight - innerHeight; return total > 0 ? clamp(-scene.getBoundingClientRect().top / total) : 0; };
@@ -202,7 +225,7 @@
       label.textContent = `${t('ticket.layer')} ${Math.min(N, Math.round(f))} / ${N}`;
       fill.style.width = (pp * 100).toFixed(1) + '%';
     }
-    if (hero) addEventListener('resize', () => { hero.resize(); lastDraw = -1; update(cur); });
+    addEventListener('resize', () => { if (hero) { hero.resize(); lastDraw = -1; update(cur); } });
     if (reduce) { scene.style.height = 'auto'; const pin = scene.querySelector('.scene-pin'); pin.style.position = 'static'; pin.style.height = 'auto'; pin.style.padding = '80px 0'; update(0.67); return; }
     update(0);
     (function tick() { if (near) { const target = progressOf(); cur += (target - cur) * 0.14; if (Math.abs(target - cur) < 0.0002) cur = target; update(cur); } requestAnimationFrame(tick); })();
@@ -268,7 +291,7 @@
       .concat(categories.map((c) => ({ id: c.id, name: pick(c, 'name'), blurb: pick(c, 'blurb'), cover: c.cover, color: c.color, count: products.filter((p) => p.category === c.id).length })));
     tiles.forEach((c) => {
       grid.append(h('button', { class: 'cat', type: 'button', 'data-cursor': 'view', style: { '--c': c.color || '#FF7A1A' }, onclick: () => pickCategory(c.id === '__new' ? 'new' : c.id, true) },
-        c.cover ? h('img', { src: c.cover, alt: '', loading: 'lazy' }) : null,
+        c.cover ? h('img', { src: c.cover, alt: '', loading: 'lazy', decoding: 'async' }) : null,
         h('span', { class: 'cat-spool', 'aria-hidden': 'true' }),
         h('div', { class: 'cat-body' }, h('div', {}, h('h3', { text: c.name }), c.blurb ? h('p', { text: c.blurb }) : null), h('span', { class: 'cat-count', text: c.count }))));
     });
@@ -299,7 +322,7 @@
       const list = products.filter((p) => p.featured).slice(0, 8);
       sec.hidden = !list.length;
       track.replaceChildren(...list.map((p, i) => h('button', { class: 'feat', type: 'button', 'data-cursor': 'view', style: { '--c': catColor(p.category) }, onclick: () => openProduct(p) },
-        h('div', { class: 'feat-media' }, (p.images || [])[0] ? h('img', { src: p.images[0], alt: title(p), loading: 'lazy' }) : null),
+        h('div', { class: 'feat-media' }, (p.images || [])[0] ? h('img', { src: p.images[0], alt: title(p), loading: 'lazy', decoding: 'async' }) : null),
         h('div', { class: 'feat-body' },
           h('span', { class: 'feat-num', text: `${String(i + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}` }),
           h('h3', { text: title(p) }),
@@ -359,8 +382,8 @@
       const card = h('article', { class: 'card', style: { '--c': catColor(p.category) } },
         h('div', { class: 'card-glare' }),
         h('div', { class: 'card-img', 'data-cursor': 'view', onclick: () => openProduct(p) },
-          imgs[0] ? h('img', { src: imgs[0], alt: title(p), loading: 'lazy' }) : null,
-          imgs[1] ? h('img', { class: 'alt', src: imgs[1], alt: '', loading: 'lazy' }) : null,
+          imgs[0] ? h('img', { src: imgs[0], alt: title(p), loading: 'lazy', decoding: 'async' }) : null,
+          imgs[1] ? h('img', { class: 'alt', src: imgs[1], alt: '', loading: 'lazy', decoding: 'async' }) : null,
           h('div', { class: 'card-badges' }, soldOut(p) ? h('span', { class: 'badge out', text: t('shop.out') }) : null, (p.badges || []).map((b) => h('span', { class: 'badge ' + b, text: badgeText(b) }))),
           h('div', { class: 'card-side' }, favBtn(p),
             p.model ? h('button', { class: 'pill-btn', type: 'button', 'aria-label': '3D', text: '3D', onclick: (e) => { e.stopPropagation(); openProduct(p, true); } }) : null)),
@@ -397,7 +420,7 @@
     const main = h('div', { class: 'pd-main' });
     const thumbs = h('div', { class: 'pd-thumbs' });
     const views = imgs.map((src) => ({ type: 'img', src }));
-    if (p.model && window.UP3D && !NO3D) views.push({ type: '3d' });
+    if (p.model && window.UP3D && ready3d && !NO3D) views.push({ type: '3d' });
     let vi = start3d && p.model ? views.length - 1 : 0;
     function show(i) {
       vi = i; if (tt) { tt.dispose(); tt = null; }
@@ -432,7 +455,7 @@
     const related = products.filter((x) => x.id !== p.id && x.category === p.category).concat(products.filter((x) => x.id !== p.id && x.category !== p.category && x.featured)).slice(0, 4);
     const out = soldOut(p);
     const share = h('button', { class: 'pd-link', type: 'button', html: IC.link + `<span>${UI.esc(t('pd.share'))}</span>`, onclick: async () => {
-      const url = location.origin + location.pathname + '#p-' + p.id;
+      const url = location.origin + '/p/' + p.id;
       try { await navigator.clipboard.writeText(url); toast(t('pd.copied')); } catch { prompt('', url); }
     } });
     const body = h('div', { class: 'pd' },
@@ -457,7 +480,7 @@
         return h('div', { class: 'pd-reviews' }, h('h4', { text: `${t('rev.kicker')} · ${t('rev.count', { n: list.length })}` }), list.slice(0, 6).map(reviewCard));
       })(),
       related.length ? h('div', { class: 'pd-related' }, h('h4', { text: t('pd.related') }),
-        h('div', { class: 'rel-row' }, related.map((r) => h('button', { class: 'rel', type: 'button', onclick: () => openProduct(r) }, (r.images || [])[0] ? h('img', { src: r.images[0], alt: '', loading: 'lazy' }) : null, h('span', { text: title(r) }))))) : null);
+        h('div', { class: 'rel-row' }, related.map((r) => h('button', { class: 'rel', type: 'button', onclick: () => openProduct(r) }, (r.images || [])[0] ? h('img', { src: r.images[0], alt: '', loading: 'lazy', decoding: 'async' }) : null, h('span', { text: title(r) }))))) : null);
     if (location.hash !== '#p-' + p.id) history.replaceState(null, '', '#p-' + p.id);
     const m = modal(title(p), body, { wide: true, onClose: () => { if (tt) tt.dispose(); if (openModal === m) openModal = null; if (/^#p-/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); } });
     openModal = m;
@@ -500,7 +523,7 @@
   function renderRecent() {
     const list = viewed.map(byId).filter(Boolean).slice(0, 8);
     $('recent').hidden = list.length < 2;
-    $('recentRow').replaceChildren(...list.map((p) => h('button', { class: 'rel', type: 'button', onclick: () => openProduct(p) }, (p.images || [])[0] ? h('img', { src: p.images[0], alt: '', loading: 'lazy' }) : null, h('span', { text: title(p) }))));
+    $('recentRow').replaceChildren(...list.map((p) => h('button', { class: 'rel', type: 'button', onclick: () => openProduct(p) }, (p.images || [])[0] ? h('img', { src: p.images[0], alt: '', loading: 'lazy', decoding: 'async' }) : null, h('span', { text: title(p) }))));
   }
 
   /* ================= Instagram videolari ================= */
@@ -509,7 +532,7 @@
     $('videolar').hidden = !reels.length;
     const handle = '@' + String(S.instagram || '3durbanprint').replace(/^@/, '');
     reels.forEach((r) => box.append(h('button', { class: 'reel', type: 'button', 'data-cursor': 'play', 'aria-label': r.title || 'Instagram video', onclick: () => openReel(r) },
-      r.cover ? h('img', { src: r.cover, alt: '', loading: 'lazy' }) : h('span', { class: 'reel-noimg' }),
+      r.cover ? h('img', { src: r.cover, alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'reel-noimg' }),
       h('span', { class: 'reel-top' }, h('i'), handle), h('span', { class: 'reel-play', html: IC.play }),
       r.title ? h('span', { class: 'reel-title', text: r.title }) : null)));
   }
